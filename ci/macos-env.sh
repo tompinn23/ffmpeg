@@ -7,6 +7,8 @@ for pkg in coreutils gnu-sed gnu-tar grep findutils libtool; do
 done
 export PATH=$BREW/bin:$PATH
 export MACOSX_DEPLOYMENT_TARGET=13.0
+# Homebrew ships CMake 4, which refuses projects declaring cmake_minimum_required < 3.5 (x265).
+export CMAKE_POLICY_VERSION_MINIMUM=3.5
 if (( BASH_VERSINFO[0] < 4 )); then
     exec "$BREW/bin/bash" "$0" "$@"
 fi
