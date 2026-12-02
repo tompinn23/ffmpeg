@@ -235,8 +235,8 @@ d=$(unpack libvpx); license libvpx "$d"
     vpx_target=x86_64-linux-gcc; vpx_env=()
     [[ $PLATFORM == windows-* ]] && { vpx_target=x86_64-win64-gcc; vpx_env=(CROSS=x86_64-w64-mingw32-); }
     vpx_as=(--as=nasm)
-    if [[ $PLATFORM == macos-* ]]; then   # newest arm64-darwin target this libvpx knows
-        vpx_target=$(./configure --help 2>&1 | grep -oE 'arm64-darwin[0-9]+-gcc' | sort -uV | tail -1)
+    if [[ $PLATFORM == macos-* ]]; then   # newest arm64-darwin target this libvpx knows (--help exits 1)
+        vpx_target=$( { ./configure --help 2>&1 || true; } | grep -oE 'arm64-darwin[0-9]+-gcc' | sort -uV | tail -1)
         [[ -n $vpx_target ]] || { echo "!! libvpx has no arm64-darwin target" >&2; exit 1; }
         vpx_as=()
     fi
