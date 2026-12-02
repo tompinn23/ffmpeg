@@ -1,0 +1,155 @@
+name: libs
+
+# Builds the LGPL shared FFmpeg libraries (avutil, avcodec, avformat; pins in
+# ffmpeg.properties) for linux/windows x64 and macOS arm64, smoke-tests them on each OS via FFM, and
+# packages them as release archives with SHA256SUMS. A GitHub release (tag libs-<version>) is made
+# only on a manual dispatch with release=true.
+
+on:
+  push:
+    paths:
+      - "**"
+      - "!cli/**"
+      - "!.github/workflows/cli.yml"
+      - "!README.md"
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "Create the GitHub release"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: build ${{ matrix.platform }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: windows-x86_64
+            os: ubuntu-24.04
+          - platform: macos-aarch64
+            os: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: build/downloads
+          key: libs-sources-${{ hashFiles('ffmpeg.properties') }}
+      # Same entry point as a local build; the image per platform is in ci/images.properties
+      # (macOS builds on the runner itself).
+      - run: bash build-in-docker.sh ${{ matrix.platform }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}
+          path: build/dist/${{ matrix.platform }}
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: downloads-${{ matrix.platform }}
+          path: build/downloads
+          if-no-files-found: error
+
+  smoke:
+    name: smoke ${{ matrix.platform }} on ${{ matrix.os }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            os: ubuntu-22.04
+          - platform: linux-x86_64
+            os: ubuntu-24.04
+          - platform: windows-x86_64
+            os: windows-2025
+          - platform: macos-aarch64
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-${{ matrix.platform }}
+          path: dist
+      - run: java --enable-native-access=ALL-UNNAMED smoke/Smoke.java dist
+
+  package:
+    needs: smoke
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "{dist,downloads}-*"
+          path: artifacts
+      - name: Lay out dist and sources
+        run: |
+          mkdir -p build/dist build/downloads
+          for p in linux-x86_64 windows-x86_64 macos-aarch64; do mv "artifacts/dist-$p" "build/dist/$p"; done
+          cp -n artifacts/downloads-*/* build/downloads/
+      - run: bash package.sh libs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-libs
+          path: build/release/libs
+          if-no-files-found: error
+
+  # Separate job so write access is only granted here.
+  release:
+    needs: package
+    if: github.event_name == 'workflow_dispatch' && inputs.release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-libs
+          path: release
+      - name: Tag from ffmpeg.properties
+        id: version
+        run: |
+          prop() { grep -E "^$1=" ffmpeg.properties | cut -d= -f2- | tr -d '\r'; }
+          echo "tag=libs-$(prop ffmpeg.version)-$(prop build.revision)" >> "$GITHUB_OUTPUT"
+      - name: Refuse to overwrite an existing release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ steps.version.outputs.tag }}" >/dev/null 2>&1; then
+            echo "::error::${{ steps.version.outputs.tag }} is already released - bump build.revision in ffmpeg.properties"
+            exit 1
+          fi
+      - name: Check SHA256SUMS
+        run: cd release && sha256sum -c SHA256SUMS
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "release/ffmpeg-libs-*"
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=${{ steps.version.outputs.tag }}
+          {
+            echo "LGPL-2.1-or-later shared FFmpeg libraries (avutil, avcodec, avformat), for media probing."
+            echo
+            echo "Verify: \`sha256sum -c SHA256SUMS --ignore-missing\` or \`gh attestation verify <file> --repo ${{ github.repository }}\`"
+            echo
+            echo '```'
+            cat release/SHA256SUMS
+            echo '```'
+          } > notes.md
+          gh release create "$tag" --target "$GITHUB_SHA" --title "$tag" --notes-file notes.md release/*
