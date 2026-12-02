@@ -207,8 +207,8 @@ d=$(unpack x265); license x265 "$d"
         -DLINKED_10BIT=ON -DLINKED_12BIT=ON
     quiet x265-8-make mk
     # replace the installed 8-bit archive with one holding all three bit depths
-    if [[ $PLATFORM == macos-* ]]; then   # Apple's ar has no MRI scripts
-        libtool -static -o libx265_all.a libx265.a libx265_main10.a libx265_main12.a
+    if [[ $PLATFORM == macos-* ]]; then   # Apple's ar has no MRI scripts; Apple's libtool, not GNU's from macos-env.sh
+        /usr/bin/libtool -static -o libx265_all.a libx265.a libx265_main10.a libx265_main12.a
     else
         printf 'CREATE libx265_all.a\nADDLIB libx265.a\nADDLIB libx265_main10.a\nADDLIB libx265_main12.a\nSAVE\nEND\n' | $AR -M
     fi
