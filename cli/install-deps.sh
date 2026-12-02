@@ -32,8 +32,12 @@ case $PLATFORM in
     macos-aarch64)
         # clang from the Xcode command line tools. autoconf/automake/libtool for zimg's autogen.sh
         # (and fresh config.sub for lame); nasm for nothing on arm64 but harmless.
-        brew install bash coreutils gnu-sed gnu-tar grep xz bzip2 findutils cmake ninja meson pkgconf autoconf automake \
+        brew install bash coreutils gnu-sed gnu-tar grep xz bzip2 findutils ninja meson pkgconf autoconf automake \
             libtool gperf nasm >/dev/null
+        # x265 4.1 sets CMake policies CMP0025/CMP0054 to OLD, which CMake 4 (Homebrew's) refuses; CMake 3
+        # in a venv, pinned like meson. ci/macos-env.sh puts it first on PATH.
+        venv=$(cd "$(dirname "$0")/.." && pwd)/build/cmake3
+        python3 -m venv "$venv" && "$venv/bin/pip" install -q --disable-pip-version-check 'cmake==3.31.6'
         ;;
     *) echo "unknown platform $PLATFORM" >&2; exit 1 ;;
 esac
